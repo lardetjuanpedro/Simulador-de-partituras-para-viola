@@ -1,0 +1,1293 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Viola Studio</title>
+<style>
+  :root{
+    --bg:#12141a; --panel:#1b1e27; --panel2:#232734; --ink:#e8ebf2;
+    --muted:#8b93a7; --accent:#5fb3a1; --accent2:#e0a458; --danger:#e05a5a;
+    --manual:#c77dff; --line:#2c3142;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:var(--bg);color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;font-size:14px}
+  button,input,select{font-family:inherit;font-size:13px}
+  button{background:var(--panel2);color:var(--ink);border:1px solid var(--line);
+    border-radius:6px;padding:6px 10px;cursor:pointer}
+  button:hover{background:#2c3142}
+  button.primary{background:var(--accent);color:#0b0d12;border-color:var(--accent);font-weight:600}
+  button.primary:hover{background:#7cc7b6}
+  button.danger{background:transparent;color:var(--danger);border-color:var(--danger)}
+  input[type=number],input[type=text],select{background:var(--panel2);color:var(--ink);
+    border:1px solid var(--line);border-radius:6px;padding:5px 8px}
+  input[type=range]{accent-color:var(--accent)}
+  .app{display:grid;grid-template-rows:auto 1fr auto;height:100vh}
+  .toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;
+    padding:8px 12px;background:var(--panel);border-bottom:1px solid var(--line)}
+  .toolbar .group{display:flex;gap:6px;align-items:center;padding:0 6px;
+    border-right:1px solid var(--line)}
+  .toolbar .group:last-child{border-right:none}
+  .toolbar label{color:var(--muted);font-size:12px}
+  .main{display:grid;grid-template-columns:1fr 300px;min-height:0}
+  .stage{display:flex;flex-direction:column;min-height:0;overflow:hidden}
+  .staff-wrap{flex:0 0 auto;height:46vh;background:#0f1117;border-bottom:1px solid var(--line);
+    overflow-y:auto;position:relative}
+  #staffCanvas{display:block;width:100%}
+  .lane-wrap{flex:1;background:#0b0d12;position:relative;min-height:0;overflow:hidden}
+  #laneCanvas{display:block;width:100%;height:100%}
+  .side{background:var(--panel);border-left:1px solid var(--line);overflow-y:auto;padding:12px}
+  .side h3{margin:0 0 8px;font-size:13px;color:var(--muted);text-transform:uppercase;letter-spacing:.5px}
+  .field{display:flex;flex-direction:column;gap:4px;margin-bottom:10px}
+  .field label{font-size:12px;color:var(--muted)}
+  .row{display:flex;gap:6px}
+  .row > *{flex:1}
+  .hint{font-size:11px;color:var(--muted);line-height:1.4;margin-top:4px}
+  .status{font-size:12px;color:var(--muted);padding:4px 12px;background:var(--panel);
+    border-top:1px solid var(--line);display:flex;gap:16px;flex-wrap:wrap}
+  .chip{display:inline-block;background:var(--panel2);border:1px solid var(--line);
+    border-radius:10px;padding:1px 8px;font-size:11px;color:var(--muted);margin-left:6px}
+  .chip.manual{color:var(--manual);border-color:var(--manual)}
+  .empty{color:var(--muted);font-style:italic}
+  .note-list{list-style:none;padding:0;margin:8px 0}
+  .note-list li{padding:4px 6px;border-radius:4px;cursor:pointer;font-size:12px;
+    display:flex;justify-content:space-between;gap:6px}
+  .note-list li:hover{background:var(--panel2)}
+  .note-list li.sel{background:var(--accent);color:#0b0d12;font-weight:600}
+</style>
+</head>
+<body>
+<div class="app">
+
+  <div class="toolbar">
+    <div class="group">
+      <button id="btnNew" title="Nuevo proyecto">Nuevo</button>
+      <button id="btnLoad">Cargar .json</button>
+      <button id="btnSave">Guardar .json</button>
+      <input type="file" id="fileInput" accept="application/json,.json" hidden>
+    </div>
+    <div class="group">
+      <button id="btnPlay" class="primary">▶ Play</button>
+      <button id="btnStop">■ Stop</button>
+      <label>Tempo</label>
+      <input type="number" id="tempo" min="40" max="200" value="80" style="width:64px">
+      <label>Scroll</label>
+      <input type="range" id="scroll" min="0.25" max="2" step="0.05" value="1" style="width:80px">
+    </div>
+    <div class="group">
+      <label>Modo</label>
+      <select id="mode">
+        <option value="edit">Edición</option>
+        <option value="practice">Práctica (loop compás)</option>
+      </select>
+      <label>Clave</label>
+      <select id="clefSel">
+        <option value="alto">Do (alto)</option>
+        <option value="treble">Sol (treble)</option>
+      </select>
+      <button id="btnApplyClef">Aplicar al compás actual</button>
+    </div>
+    <div class="group">
+      <label>Compás</label>
+      <select id="measureSel"></select>
+      <button id="btnAddMeasure" title="Agregar compás al final">+ Compás</button>
+      <button id="btnDelMeasure" class="danger" title="Borrar último compás (si está vacío)">− Compás</button>
+    </div>
+  </div>
+
+  <div class="main">
+    <div class="stage">
+      <div class="staff-wrap"><canvas id="staffCanvas"></canvas></div>
+      <div class="lane-wrap"><canvas id="laneCanvas"></canvas></div>
+    </div>
+
+    <div class="side">
+      <h3>Nota seleccionada</h3>
+      <div id="editorEmpty" class="empty">Ninguna nota seleccionada. En modo edición, hacé click sobre el pentagrama para agregar una nota (Shift+click para sostenido).</div>
+      <div id="editorFields" style="display:none">
+        <div class="field">
+          <label>Altura (nota + octava)</label>
+          <select id="fPitch"></select>
+        </div>
+        <div class="field">
+          <label>Duración</label>
+          <select id="fDur">
+            <option value="whole">Redonda</option>
+            <option value="half">Blanca</option>
+            <option value="quarter">Negra</option>
+            <option value="eighth">Corchea</option>
+            <option value="sixteenth">Semicorchea</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>Posición (override manual, 1–7)</label>
+          <input type="number" id="fPos" min="1" max="7" value="1">
+        </div>
+        <div class="field">
+          <label>Digitación (dejar vacío = automática)</label>
+          <div class="row">
+            <select id="fString">
+              <option value="">auto</option>
+              <option value="IV">IV (do 3)</option>
+              <option value="III">III (sol 3)</option>
+              <option value="II">II (re 4)</option>
+              <option value="I">I (la 4)</option>
+            </select>
+            <select id="fFinger">
+              <option value="">auto</option>
+              <option value="0">0 (al aire)</option>
+              <option value="1">1</option>
+              <option value="2">2</option>
+              <option value="3">3</option>
+              <option value="4">4</option>
+            </select>
+          </div>
+          <div class="row" style="margin-top:6px">
+            <select id="fExt">
+              <option value="">natural</option>
+              <option value="sharp">sostenido (º#)</option>
+              <option value="flat">bemol (ºb)</option>
+            </select>
+          </div>
+          <div class="hint">Si fijás digitación manual, no se sobrescribe. Se marca en violeta.</div>
+        </div>
+        <div class="field">
+          <label>Comentario</label>
+          <input type="text" id="fComment" placeholder="opcional">
+        </div>
+        <div class="row">
+          <button id="btnDelete" class="danger">Borrar nota</button>
+          <button id="btnClearManual">Volver a auto</button>
+        </div>
+        <div class="hint" id="recHint" style="margin-top:10px"></div>
+      </div>
+
+      <h3 style="margin-top:20px">Notas del proyecto</h3>
+      <ul class="note-list" id="noteList"></ul>
+    </div>
+  </div>
+
+  <div class="status">
+    <span id="stTitle">Sin título</span>
+    <span id="stCount">0 notas</span>
+    <span id="stBars">1 compás</span>
+    <span id="stClef">Clave: Do (alto)</span>
+    <span id="stPlaying">Detenido</span>
+    <span id="stAutosave">Autoguardado: —</span>
+  </div>
+</div>
+
+<script>
+/* =====================================================================
+   VIOLA STUDIO — single-file, offline, Canvas 2D + Web Audio API
+   Notación latina "nota + octava". Cuerdas: do3(IV), sol3(III),
+   re4(II), la4(I). Dedos 0=al aire, 1..4.
+   Digitación de 1ª posición por TABLA (ver FINGER_TABLE).
+   Compases: cantidad indefinida; se apilan verticalmente en el canvas
+   del pentagrama y el carril horizontal los recorre de corrido.
+   ===================================================================== */
+
+/* ============ CONFIG Y CONSTANTES ============ */
+const NOTE_NAMES = ['do','do#','re','re#','mi','fa','fa#','sol','sol#','la','la#','si'];
+const NOTE_NAMES_FLAT = ['do','reb','re','mib','mi','fa','solb','sol','lab','la','sib','si'];
+const MIDI_MIN = 48, MIDI_MAX = 81;
+const BEATS_PER_BAR = 4;
+
+const STRINGS = [
+  { id:'IV',  midi:48, label:'do 3',  name:'IV (do 3)'  },
+  { id:'III', midi:55, label:'sol 3', name:'III (sol 3)' },
+  { id:'II',  midi:62, label:'re 4',  name:'II (re 4)'  },
+  { id:'I',   midi:69, label:'la 4',  name:'I (la 4)'   },
+];
+
+/* ============ DIGITACIÓN 1ª POSICIÓN (tabla real de viola) ============ */
+const FINGER_TABLE = {
+  IV:  { 0:{finger:0,ext:null}, 2:{finger:1,ext:null}, 4:{finger:2,ext:null},
+         5:{finger:4,ext:null}, 7:{finger:4,ext:null} },   // do3,re3,mi3,fa3,sol3
+  III: { 0:{finger:0,ext:null}, 2:{finger:1,ext:null}, 4:{finger:2,ext:null},
+         5:{finger:3,ext:null}, 7:{finger:4,ext:null} },   // sol3,la3,si3,do4,re4
+  II:  { 0:{finger:0,ext:null}, 2:{finger:1,ext:null}, 3:{finger:2,ext:null},
+         5:{finger:3,ext:null}, 7:{finger:4,ext:null} },   // re4,mi4,fa4,sol4,la4
+  I:   { 0:{finger:0,ext:null}, 2:{finger:1,ext:null}, 4:{finger:2,ext:null},
+         5:{finger:3,ext:null}, 7:{finger:4,ext:null} },   // la4,si4,do5,re5,mi5
+};
+
+function fingerForSemitone(semi, stringId){
+  const table = FINGER_TABLE[stringId];
+  if (!table) return null;
+  if (table[semi]) return table[semi];
+  if (table[semi-1]) return { finger: table[semi-1].finger, ext:'sharp' };
+  if (table[semi+1]) return { finger: table[semi+1].finger, ext:'flat' };
+  return null;
+}
+const MAX_SEMI = { IV:7, III:7, II:7, I:7 };
+
+/* ============ UTILIDADES PITCH ============ */
+function midiToPitch(midi, preferFlat=false){
+  const pc = ((midi % 12) + 12) % 12;
+  const oct = Math.floor(midi/12) - 1;
+  const names = preferFlat ? NOTE_NAMES_FLAT : NOTE_NAMES;
+  return names[pc] + ' ' + oct;
+}
+function pitchToMidi(str){
+  if (!str) return null;
+  const s = String(str).trim().toLowerCase().replace(/\s+/g,' ');
+  const m = s.match(/^([a-z]+)(#|b)?\s*(-?\d+)$/);
+  if (!m) return null;
+  const base = m[1], acc = m[2]||'', oct = parseInt(m[3],10);
+  let idx = NOTE_NAMES.indexOf(base);
+  if (idx < 0) return null;
+  if (acc === '#') idx += 1;
+  if (acc === 'b') idx -= 1;
+  let octAdj = oct;
+  while (idx < 0){ idx += 12; octAdj -= 1; }
+  while (idx >= 12){ idx -= 12; octAdj += 1; }
+  return (octAdj + 1) * 12 + idx;
+}
+const PITCH_OPTIONS = (() => {
+  const out = [];
+  for (let m = MIDI_MIN; m <= MIDI_MAX; m++) out.push(midiToPitch(m));
+  return out;
+})();
+
+/* ============ MAPEO PENTAGRAMA (grados diatónicos absolutos) ============ */
+const BASES = ['do','re','mi','fa','sol','la','si'];
+
+function pitchToDegree(pitch){
+  const s = String(pitch).trim().toLowerCase().replace(/\s+/g,' ');
+  const m = s.match(/^([a-z]+)(#|b)?\s*(-?\d+)$/);
+  if (!m) return null;
+  const base = m[1], acc = m[2]||'', oct = parseInt(m[3],10);
+  const deg = BASES.indexOf(base);
+  if (deg < 0) return null;
+  return { degree: oct*7 + deg, accidental: acc === '#' ? 1 : acc === 'b' ? -1 : 0 };
+}
+
+const STAFF_REF_DEGREE = {
+  alto:   { degree: 28 },  // do 4 en línea central
+  treble: { degree: 32 },  // sol 4 en 2ª línea desde arriba
+};
+
+function pitchToStep(pitch, clef){
+  const p = pitchToDegree(pitch);
+  if (!p) return null;
+  const ref = STAFF_REF_DEGREE[clef] || STAFF_REF_DEGREE.alto;
+  return p.degree - ref.degree;
+}
+function stepToY(step, cx, staffTop, lineGap){
+  const centerY = staffTop + lineGap * 2;
+  return centerY - step * (lineGap / 2);
+}
+function stepToPitch(step, clef){
+  const ref = STAFF_REF_DEGREE[clef] || STAFF_REF_DEGREE.alto;
+  const targetDegree = ref.degree + step;
+  const oct = Math.floor(targetDegree / 7);
+  const deg = ((targetDegree % 7) + 7) % 7;
+  return BASES[deg] + ' ' + oct;
+}
+
+/* ============ RECOMENDACIÓN DE DIGITACIÓN ============ */
+function recomendarDigitacion(midi, preferString=null, preferFinger=null, preferExt=null){
+  if (preferString && preferFinger !== null && preferFinger !== undefined && preferFinger !== ''){
+    const st = STRINGS.find(s => s.id === preferString);
+    if (!st) return null;
+    const f = parseInt(preferFinger,10);
+    const ext = preferExt || null;
+    const semi = midi - st.midi;
+    let warn = null;
+    if (semi < 0) warn = 'Nota por debajo de la cuerda';
+    else if (semi > MAX_SEMI[st.id]) warn = 'Excede el rango de 1ª posición';
+    const suffix = ext === 'sharp' ? 'º#' : ext === 'flat' ? 'ºb' : '';
+    const label = f === 0
+      ? `cuerda de ${st.label}, al aire`
+      : `cuerda de ${st.label}, ${f}${suffix}`;
+    return { string: st.id, finger: f, ext, label, source:'manual', warn, semi };
+  }
+
+  let chosen = null;
+  for (const st of STRINGS){
+    const semi = midi - st.midi;
+    if (semi < 0) continue;
+    if (semi > MAX_SEMI[st.id]) continue;
+    const f = fingerForSemitone(semi, st.id);
+    if (!f) continue;
+    chosen = { st, semi, ...f };
+    break;
+  }
+  if (!chosen){
+    let best = STRINGS[0], bestDiff = Infinity;
+    for (const st of STRINGS){
+      const d = Math.abs(midi - st.midi);
+      if (d < bestDiff){ bestDiff = d; best = st; }
+    }
+    return { string: best.id, finger: null, ext:null,
+             label:`fuera de 1ª posición (más cercana: ${best.label})`,
+             source:'auto', warn:'Requiere posición superior', semi: midi - best.midi };
+  }
+  const { st, semi, finger, ext } = chosen;
+  const suffix = ext === 'sharp' ? 'º#' : ext === 'flat' ? 'ºb' : '';
+  const label = finger === 0
+    ? `cuerda de ${st.label}, al aire`
+    : `cuerda de ${st.label}, ${finger}${suffix}`;
+  return { string: st.id, finger, ext, label, source:'auto', semi };
+}
+
+/* ============ MODELO DE DATOS ============ */
+const app = {
+  state: {
+    version: '1.0',
+    title: 'Sin título',
+    composer: '',
+    defaultClef: 'alto',
+    tempo: 80,
+    timeSignature: '4/4',
+    notes: [],
+    measures: [],          // [{index, clef}] — cantidad indefinida
+    selectedId: null,
+    mode: 'edit',
+    scroll: 1,
+  },
+  audio: { ctx:null, master:null, playing:false, startTime:0,
+           scheduleAhead:0.1, nextIdx:0, schedulerTimer:null,
+           beatDur: 0.5, countIn:false, _initialized:false },
+  view: { nowBeat:0 },
+};
+
+const DUR_BEATS = { whole:4, half:2, quarter:1, eighth:0.5, sixteenth:0.25 };
+
+let _idc = 1;
+function nextId(){ return 'n' + (_idc++); }
+
+/* ============ GESTIÓN DE COMPASES ============ */
+function ensureMeasure(index){
+  let m = app.state.measures.find(x => x.index === index);
+  if (!m){
+    m = { index, clef: app.state.defaultClef };
+    app.state.measures.push(m);
+    app.state.measures.sort((a,b)=>a.index - b.index);
+  }
+  return m;
+}
+function getMeasureCount(){
+  // el máximo entre: medidas declaradas, último compás con nota, mínimo 1
+  let max = 1;
+  for (const m of app.state.measures) max = Math.max(max, m.index);
+  for (const n of app.state.notes){
+    const bar = Math.floor(n.startBeat / BEATS_PER_BAR) + 1;
+    max = Math.max(max, bar);
+  }
+  return max;
+}
+function addMeasure(){
+  const next = getMeasureCount() + 1;
+  ensureMeasure(next);
+  fillMeasureSelect();
+  scrollStaffToMeasure(next);
+  document.getElementById('measureSel').value = String(next);
+  updateStatusBars();
+}
+function deleteLastMeasure(){
+  const count = getMeasureCount();
+  if (count <= 1) return;
+  // solo si el último compás está vacío
+  const lastBar = count;
+  const hasNotes = app.state.notes.some(n =>
+    Math.floor(n.startBeat / BEATS_PER_BAR) + 1 === lastBar);
+  if (hasNotes){
+    alert('El último compás tiene notas. Borralas primero.');
+    return;
+  }
+  app.state.measures = app.state.measures.filter(m => m.index !== lastBar);
+  fillMeasureSelect();
+  updateStatusBars();
+}
+function updateStatusBars(){
+  const c = getMeasureCount();
+  document.getElementById('stBars').textContent = c + (c===1?' compás':' compases');
+}
+
+/* ============ AUDIO ============ */
+function ensureAudio(){
+  if (app.audio.ctx) return app.audio.ctx;
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const master = ctx.createGain();
+  master.gain.value = 0.22;
+  master.connect(ctx.destination);
+  app.audio.ctx = ctx;
+  app.audio.master = master;
+  return ctx;
+}
+function midiToFreq(m){ return 440 * Math.pow(2, (m - 69)/12); }
+
+function playNote(midi, when, durSec){
+  const ctx = app.audio.ctx;
+  if (!ctx) return;
+  const freq = midiToFreq(midi);
+  const t0 = when;
+  const t1 = when + Math.max(0.08, durSec);
+
+  const gain = ctx.createGain();
+  const filter = ctx.createBiquadFilter();
+  filter.type = 'lowpass';
+  filter.frequency.setValueAtTime(Math.min(6000, freq*6), t0);
+  filter.Q.value = 1.2;
+
+  const o1 = ctx.createOscillator(); o1.type = 'sawtooth'; o1.frequency.value = freq;
+  const o2 = ctx.createOscillator(); o2.type = 'triangle'; o2.frequency.value = freq;
+  o2.detune.value = 6;
+  const o3 = ctx.createOscillator(); o3.type = 'sawtooth'; o3.frequency.value = freq*2;
+  const g3 = ctx.createGain(); g3.gain.value = 0.12;
+  o3.connect(g3); g3.connect(filter);
+
+  const lfo = ctx.createOscillator(); lfo.frequency.value = 5.2;
+  const lfoGain = ctx.createGain(); lfoGain.gain.value = 3.5;
+  lfo.connect(lfoGain);
+  lfoGain.connect(o1.detune); lfoGain.connect(o2.detune);
+
+  o1.connect(filter); o2.connect(filter);
+  filter.connect(gain); gain.connect(app.audio.master);
+
+  const peak = 0.55;
+  gain.gain.setValueAtTime(0.0001, t0);
+  gain.gain.exponentialRampToValueAtTime(peak, t0 + 0.02);
+  gain.gain.setValueAtTime(peak, Math.max(t0+0.03, t1 - 0.08));
+  gain.gain.exponentialRampToValueAtTime(0.0001, t1);
+
+  o1.start(t0); o2.start(t0); o3.start(t0); lfo.start(t0);
+  o1.stop(t1 + 0.05); o2.stop(t1 + 0.05); o3.stop(t1 + 0.05); lfo.stop(t1 + 0.05);
+}
+
+function clickAt(when, accent){
+  const ctx = app.audio.ctx;
+  const o = ctx.createOscillator(); o.type='square';
+  o.frequency.value = accent ? 1600 : 1100;
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.0001, when);
+  g.gain.exponentialRampToValueAtTime(0.25, when+0.005);
+  g.gain.exponentialRampToValueAtTime(0.0001, when+0.05);
+  o.connect(g); g.connect(app.audio.master);
+  o.start(when); o.stop(when+0.06);
+}
+
+function schedulerTick(){
+  const a = app.audio;
+  if (!a.playing || !a.ctx) return;
+  const now = a.ctx.currentTime;
+  const beatDur = a.beatDur;
+
+  let notes = app.state.notes;
+  let loopStartBeat = 0, loopEndBeat = getTotalBeats();
+  if (app.state.mode === 'practice'){
+    const mIdx = parseInt(document.getElementById('measureSel').value || '1', 10);
+    loopStartBeat = (mIdx - 1) * BEATS_PER_BAR;
+    loopEndBeat = loopStartBeat + BEATS_PER_BAR;
+    notes = notes.filter(n => n.startBeat >= loopStartBeat && n.startBeat < loopEndBeat);
+  }
+
+  if (!a._initialized){
+    let base = now + 0.1;
+    if (a.countIn){
+      for (let i=0;i<BEATS_PER_BAR;i++) clickAt(base + i*beatDur, i===0);
+      base += BEATS_PER_BAR * beatDur;
+    }
+    a.startTime = base - loopStartBeat * beatDur;
+    a._initialized = true;
+  }
+
+  const horizon = now + a.scheduleAhead;
+  const sorted = notes.slice().sort((x,y)=>x.startBeat - y.startBeat);
+
+  while (a.nextIdx < sorted.length){
+    const n = sorted[a.nextIdx];
+    const when = a.startTime + n.startBeat * beatDur;
+    if (when > horizon) break;
+    const midi = pitchToMidi(n.pitch);
+    if (midi !== null){
+      const dur = (DUR_BEATS[n.duration] || 1) * beatDur;
+      playNote(midi, Math.max(when, now), dur);
+    }
+    a.nextIdx++;
+  }
+
+  if (app.state.mode === 'practice' && a.nextIdx >= sorted.length){
+    const loopDur = (loopEndBeat - loopStartBeat) * beatDur;
+    const endTime = a.startTime + loopEndBeat * beatDur;
+    if (now >= endTime - 0.05){
+      a.startTime += loopDur;
+      a.nextIdx = 0;
+    }
+  }
+  if (app.state.mode !== 'practice' && a.nextIdx >= sorted.length){
+    const last = sorted[sorted.length-1];
+    if (last){
+      const endTime = a.startTime + (last.startBeat + (DUR_BEATS[last.duration]||1)) * beatDur;
+      if (now >= endTime + 0.2){ stopPlayback(); }
+    }
+  }
+}
+
+function startPlayback(){
+  ensureAudio();
+  if (app.audio.ctx.state === 'suspended') app.audio.ctx.resume();
+  const a = app.audio;
+  a.playing = true;
+  a.nextIdx = 0;
+  a._initialized = false;
+  a.countIn = true;
+  a.beatDur = 60 / clamp(parseInt(document.getElementById('tempo').value,10)||80, 40, 200);
+  a.schedulerTimer = setInterval(schedulerTick, 25);
+  schedulerTick();
+  document.getElementById('btnPlay').textContent = '⏸ Pausa';
+  document.getElementById('stPlaying').textContent = 'Reproduciendo…';
+}
+function pausePlayback(){
+  app.audio.playing = false;
+  clearInterval(app.audio.schedulerTimer);
+  app.audio.schedulerTimer = null;
+  document.getElementById('btnPlay').textContent = '▶ Play';
+  document.getElementById('stPlaying').textContent = 'Pausado';
+}
+function stopPlayback(){
+  app.audio.playing = false;
+  clearInterval(app.audio.schedulerTimer);
+  app.audio.schedulerTimer = null;
+  app.audio.nextIdx = 0;
+  app.audio._initialized = false;
+  app.view.nowBeat = 0;
+  document.getElementById('btnPlay').textContent = '▶ Play';
+  document.getElementById('stPlaying').textContent = 'Detenido';
+}
+
+/* ============ CANVAS ============ */
+const staffCanvas = document.getElementById('staffCanvas');
+const staffCtx = staffCanvas.getContext('2d');
+const laneCanvas = document.getElementById('laneCanvas');
+const laneCtx = laneCanvas.getContext('2d');
+
+function resizeCanvas(c, forceHeight){
+  const dpr = window.devicePixelRatio || 1;
+  const rect = c.getBoundingClientRect();
+  const h = forceHeight || rect.height;
+  c.width = Math.max(1, Math.floor(rect.width * dpr));
+  c.height = Math.max(1, Math.floor(h * dpr));
+  c.getContext('2d').setTransform(dpr,0,0,dpr,0,0);
+  return { w: rect.width, h };
+}
+
+/* ============ PENTAGRAMA (múltiples compases apilados) ============ */
+const STAFF_LAYOUT = {
+  marginL: 70, marginR: 30,
+  lineGap: 14,
+  staffHeight: 56,      // 4*lineGap
+  barGap: 34,           // espacio vertical entre sistemas
+  topPad: 46,           // espacio para etiquetas de la 1ª nota
+  bottomPad: 26,
+};
+
+function computeStaffTotalHeight(){
+  const bars = getMeasureCount();
+  const L = STAFF_LAYOUT;
+  return L.topPad + bars * (L.staffHeight + L.barGap) + L.bottomPad;
+}
+
+function scrollStaffToMeasure(mIdx){
+  const L = STAFF_LAYOUT;
+  const wrap = staffCanvas.parentElement;
+  const barTop = L.topPad + (mIdx - 1) * (L.staffHeight + L.barGap);
+  wrap.scrollTop = Math.max(0, barTop - 20);
+}
+
+function drawStaff(){
+  const L = STAFF_LAYOUT;
+  const totalBars = getMeasureCount();
+  const totalH = computeStaffTotalHeight();
+  const { w } = resizeCanvas(staffCanvas, totalH);
+
+  // Ajustar el wrapper para que coincida con la altura del canvas
+  staffCanvas.style.height = totalH + 'px';
+
+  const ctx = staffCtx;
+  ctx.clearRect(0,0,w,totalH);
+  ctx.fillStyle = '#0f1117';
+  ctx.fillRect(0,0,w,totalH);
+
+  const staffW = w - L.marginL - L.marginR;
+  const beatW = staffW / BEATS_PER_BAR;
+
+  for (let bar = 1; bar <= totalBars; bar++){
+    const staffTop = L.topPad + (bar - 1) * (L.staffHeight + L.barGap);
+    const measure = app.state.measures.find(m => m.index === bar) || { clef: app.state.defaultClef };
+    const clef = measure.clef || app.state.defaultClef;
+
+    // 5 líneas
+    ctx.strokeStyle = '#5b6478';
+    ctx.lineWidth = 1;
+    for (let i=0;i<5;i++){
+      const y = staffTop + i*L.lineGap + 0.5;
+      ctx.beginPath();
+      ctx.moveTo(L.marginL, y);
+      ctx.lineTo(L.marginL + staffW, y);
+      ctx.stroke();
+    }
+
+    // Clave
+    ctx.fillStyle = '#c9d1e2';
+    ctx.font = clef === 'treble' ? 'bold 46px serif' : 'bold 40px serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    if (clef === 'treble'){
+      ctx.fillText('𝄞', L.marginL - 22, staffTop + L.lineGap*2 - 2);
+    } else {
+      ctx.fillText('𝄡', L.marginL - 22, staffTop + L.lineGap*2);
+    }
+
+    // Número de compás
+    ctx.font = '11px sans-serif';
+    ctx.fillStyle = '#8b93a7';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText('Compás ' + bar, L.marginL, staffTop - 6);
+    if (clef === 'treble'){
+      ctx.fillStyle = '#6b7488';
+      ctx.fillText('(clave de sol)', L.marginL + 70, staffTop - 6);
+    }
+
+    // Notas del compás
+    const notesInMeasure = app.state.notes.filter(n =>
+      Math.floor(n.startBeat / BEATS_PER_BAR) + 1 === bar
+    ).sort((a,b)=>a.startBeat - b.startBeat);
+
+    for (const n of notesInMeasure){
+      const step = pitchToStep(n.pitch, clef);
+      if (step === null) continue;
+      const localBeat = n.startBeat - (bar - 1) * BEATS_PER_BAR;
+      const x = L.marginL + localBeat * beatW + beatW/2;
+      const y = stepToY(step, x, staffTop, L.lineGap);
+      const sel = n.id === app.state.selectedId;
+      drawNoteOnStaff(ctx, x, y, n, sel, L.lineGap, staffTop, clef);
+
+      // Etiquetas arriba de la nota
+      const midi = pitchToMidi(n.pitch);
+      const rec = recomendarDigitacion(midi, n.string, n.finger, n.extension);
+      const labelY = staffTop - 10;
+      ctx.fillStyle = sel ? '#5fb3a1' : '#e0a458';
+      ctx.font = 'bold 12px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillText(n.pitch, x, labelY);
+      ctx.fillStyle = sel ? '#7cc7b6' : '#9aa3b8';
+      ctx.font = '11px sans-serif';
+      ctx.fillText(rec ? rec.label : '', x, labelY + 13);
+      if (n.manual){
+        ctx.fillStyle = '#c77dff';
+        ctx.font = '10px sans-serif';
+        ctx.fillText('manual', x, labelY + 25);
+      }
+    }
+
+    // Indicador de "ahora" sobre el compás que suena
+    if (app.audio.playing && app.audio.ctx){
+      const now = app.audio.ctx.currentTime;
+      const beat = (now - app.audio.startTime) / app.audio.beatDur;
+      const curBar = Math.floor(beat / BEATS_PER_BAR) + 1;
+      if (curBar === bar){
+        const bInBar = beat - (bar-1)*BEATS_PER_BAR;
+        const x = L.marginL + bInBar * beatW;
+        ctx.strokeStyle = 'rgba(95,179,161,0.6)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(x, staffTop - 4);
+        ctx.lineTo(x, staffTop + L.lineGap*4 + 4);
+        ctx.stroke();
+      }
+    }
+  }
+}
+
+function drawNoteOnStaff(ctx, x, y, note, sel, lineGap, staffTop, clef){
+  const st = pitchToStep(note.pitch, clef);
+  if (st === null) return;
+
+  const minStep = -4, maxStep = 4;
+  const centerY = staffTop + lineGap*2;
+  ctx.strokeStyle = '#5b6478';
+  ctx.lineWidth = 1;
+  if (st > maxStep){
+    for (let s = maxStep + 2; s <= st; s += 2){
+      const yy = centerY - s*(lineGap/2);
+      ctx.beginPath(); ctx.moveTo(x-8, yy); ctx.lineTo(x+8, yy); ctx.stroke();
+    }
+  } else if (st < minStep){
+    for (let s = minStep - 2; s >= st; s -= 2){
+      const yy = centerY - s*(lineGap/2);
+      ctx.beginPath(); ctx.moveTo(x-8, yy); ctx.lineTo(x+8, yy); ctx.stroke();
+    }
+  }
+
+  const rx = 7, ry = 5;
+  ctx.beginPath();
+  ctx.ellipse(x, y, rx, ry, -0.35, 0, Math.PI*2);
+  ctx.fillStyle = sel ? '#5fb3a1' : '#e8ebf2';
+  ctx.fill();
+  if (note.duration === 'whole'){
+    ctx.strokeStyle = sel ? '#5fb3a1' : '#e8ebf2';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  } else {
+    ctx.strokeStyle = sel ? '#5fb3a1' : '#e8ebf2';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    const stemUp = st < 0;
+    if (stemUp){
+      ctx.moveTo(x + rx - 1, y);
+      ctx.lineTo(x + rx - 1, y - lineGap*3);
+    } else {
+      ctx.moveTo(x - rx + 1, y);
+      ctx.lineTo(x - rx + 1, y + lineGap*3);
+    }
+    ctx.stroke();
+    if (note.duration === 'eighth' || note.duration === 'sixteenth'){
+      ctx.lineWidth = 1.5;
+      const stemX = stemUp ? x + rx - 1 : x - rx + 1;
+      const tipY = stemUp ? y - lineGap*3 : y + lineGap*3;
+      ctx.beginPath();
+      ctx.quadraticCurveTo(stemX + 6, tipY + (stemUp?6:-6), stemX, tipY + (stemUp?10:-10));
+      ctx.stroke();
+      if (note.duration === 'sixteenth'){
+        ctx.beginPath();
+        ctx.quadraticCurveTo(stemX + 6, tipY + (stemUp?12:-12), stemX, tipY + (stemUp?16:-16));
+        ctx.stroke();
+      }
+    }
+  }
+
+  const pd = pitchToDegree(note.pitch);
+  if (pd && pd.accidental !== 0){
+    ctx.fillStyle = '#c9d1e2';
+    ctx.font = 'bold 15px serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(pd.accidental > 0 ? '♯' : '♭', x - 14, y);
+  }
+}
+
+/* ============ CARRIL HORIZONTAL ============ */
+function drawLane(){
+  const rect = laneCanvas.getBoundingClientRect();
+  const { w, h } = resizeCanvas(laneCanvas, rect.height);
+  const ctx = laneCtx;
+  ctx.clearRect(0,0,w,h);
+  ctx.fillStyle = '#0b0d12';
+  ctx.fillRect(0,0,w,h);
+
+  const now = app.audio.ctx && app.audio.playing ? app.audio.ctx.currentTime : 0;
+  const beatDur = app.audio.beatDur || 0.5;
+  const nowBeat = app.audio.playing ? (now - app.audio.startTime) / beatDur : 0;
+  app.view.nowBeat = nowBeat;
+
+  const pxPerBeat = 120 * (app.state.scroll || 1);
+  const nowX = 80;
+
+  const rowH = h / (STRINGS.length + 1);
+  ctx.font = '11px sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  for (let i=0;i<STRINGS.length;i++){
+    const st = STRINGS[i];
+    const y = rowH * (i+1);
+    ctx.strokeStyle = '#1c2130';
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(w,y); ctx.stroke();
+    ctx.fillStyle = '#4a5266';
+    ctx.fillText(st.name, 4, y - 4);
+  }
+
+  // líneas verticales de compás
+  const totalBars = getMeasureCount();
+  for (let bar = 0; bar <= totalBars; bar++){
+    const barBeat = bar * BEATS_PER_BAR;
+    const x = nowX + (barBeat - nowBeat) * pxPerBeat;
+    if (x < -10 || x > w + 10) continue;
+    ctx.strokeStyle = 'rgba(95,179,161,0.25)';
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(x, 18); ctx.lineTo(x, h); ctx.stroke();
+    if (bar < totalBars){
+      ctx.fillStyle = 'rgba(95,179,161,0.6)';
+      ctx.font = '10px sans-serif';
+      ctx.fillText('c' + (bar+1), x + 4, 30);
+    }
+  }
+
+  const sorted = app.state.notes.slice().sort((a,b)=>a.startBeat-b.startBeat);
+  for (const n of sorted){
+    const midi = pitchToMidi(n.pitch);
+    if (midi === null) continue;
+    const rec = recomendarDigitacion(midi, n.string, n.finger, n.extension);
+    if (!rec) continue;
+    const rowIdx = Math.max(0, STRINGS.findIndex(s => s.id === rec.string));
+    const y = rowH * (rowIdx + 1);
+    const x = nowX + (n.startBeat - nowBeat) * pxPerBeat;
+    if (x < -100 || x > w + 100) continue;
+
+    const sel = n.id === app.state.selectedId;
+    const durBeats = DUR_BEATS[n.duration] || 1;
+    const wRect = Math.max(14, durBeats * pxPerBeat * 0.5);
+
+    ctx.fillStyle = sel ? 'rgba(95,179,161,0.9)' : 'rgba(224,164,88,0.85)';
+    roundRect(ctx, x, y - 14, wRect, 28, 6);
+    ctx.fill();
+
+    ctx.fillStyle = '#0b0d12';
+    ctx.font = 'bold 11px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(n.pitch, x + wRect/2, y - 4);
+    ctx.font = '10px sans-serif';
+    ctx.fillText(rec.label.replace('cuerda de ','').replace('cuerda ',''), x + wRect/2, y + 8);
+  }
+
+  ctx.strokeStyle = '#5fb3a1';
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(nowX, 0); ctx.lineTo(nowX, h); ctx.stroke();
+
+  if (app.audio.playing){
+    const bar = Math.floor(nowBeat / BEATS_PER_BAR) + 1;
+    ctx.fillStyle = 'rgba(95,179,161,0.15)';
+    ctx.fillRect(0, 0, w, 18);
+    ctx.fillStyle = '#5fb3a1';
+    ctx.font = 'bold 11px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText('Compás ' + bar, 8, 13);
+  }
+}
+
+function roundRect(ctx, x, y, w, h, r){
+  ctx.beginPath();
+  ctx.moveTo(x+r, y);
+  ctx.arcTo(x+w, y, x+w, y+h, r);
+  ctx.arcTo(x+w, y+h, x, y+h, r);
+  ctx.arcTo(x, y+h, x, y, r);
+  ctx.arcTo(x, y, x+w, y, r);
+  ctx.closePath();
+}
+
+function renderLoop(){
+  drawStaff();
+  drawLane();
+  requestAnimationFrame(renderLoop);
+}
+
+function getTotalBeats(){
+  const bars = getMeasureCount();
+  return Math.max(BEATS_PER_BAR, bars * BEATS_PER_BAR);
+}
+
+function fillPitchSelect(){
+  const sel = document.getElementById('fPitch');
+  sel.innerHTML = '';
+  for (const p of PITCH_OPTIONS){
+    const o = document.createElement('option');
+    o.value = p; o.textContent = p;
+    sel.appendChild(o);
+  }
+}
+function fillMeasureSelect(){
+  const sel = document.getElementById('measureSel');
+  const prev = sel.value;
+  sel.innerHTML = '';
+  const totalBars = getMeasureCount();
+  for (let i=1;i<=totalBars;i++){
+    const o = document.createElement('option');
+    o.value = i; o.textContent = 'Compás ' + i;
+    sel.appendChild(o);
+  }
+  if (prev && [...sel.options].some(o=>o.value===prev)) sel.value = prev;
+  updateStatusBars();
+}
+
+function selectNote(id){
+  app.state.selectedId = id;
+  const n = app.state.notes.find(x => x.id === id);
+  const empty = document.getElementById('editorEmpty');
+  const fields = document.getElementById('editorFields');
+  if (!n){
+    empty.style.display = 'block';
+    fields.style.display = 'none';
+    renderNoteList();
+    return;
+  }
+  empty.style.display = 'none';
+  fields.style.display = 'block';
+  document.getElementById('fPitch').value = n.pitch;
+  document.getElementById('fDur').value = n.duration;
+  document.getElementById('fPos').value = n.position || 1;
+  document.getElementById('fString').value = n.manual ? (n.string || '') : '';
+  document.getElementById('fFinger').value = n.manual && n.finger !== null ? String(n.finger) : '';
+  document.getElementById('fExt').value = n.extension || '';
+  document.getElementById('fComment').value = n.comment || '';
+  updateRecHint();
+  renderNoteList();
+  // navegar al compás de la nota seleccionada
+  const bar = Math.floor(n.startBeat / BEATS_PER_BAR) + 1;
+  document.getElementById('measureSel').value = String(bar);
+  scrollStaffToMeasure(bar);
+}
+function updateRecHint(){
+  const n = app.state.notes.find(x => x.id === app.state.selectedId);
+  if (!n) return;
+  const midi = pitchToMidi(n.pitch);
+  const rec = recomendarDigitacion(midi, n.string, n.finger, n.extension);
+  const el = document.getElementById('recHint');
+  let txt = 'Recomendación: ' + (rec ? rec.label : '—');
+  if (rec && rec.source === 'manual') txt += ' (manual)';
+  if (rec && rec.warn) txt += ' · ⚠ ' + rec.warn;
+  el.textContent = txt;
+}
+function applyEditorChanges(){
+  const n = app.state.notes.find(x => x.id === app.state.selectedId);
+  if (!n) return;
+  n.pitch = document.getElementById('fPitch').value;
+  n.duration = document.getElementById('fDur').value;
+  n.position = parseInt(document.getElementById('fPos').value,10) || 1;
+  const st = document.getElementById('fString').value;
+  const fg = document.getElementById('fFinger').value;
+  const ex = document.getElementById('fExt').value;
+  if (st && fg !== ''){
+    n.string = st; n.finger = parseInt(fg,10);
+    n.extension = ex || null;
+    n.manual = true;
+  } else {
+    n.string = null; n.finger = null; n.extension = null;
+    n.manual = false;
+  }
+  n.comment = document.getElementById('fComment').value;
+  updateRecHint();
+  renderNoteList();
+  fillMeasureSelect();
+}
+function renderNoteList(){
+  const ul = document.getElementById('noteList');
+  ul.innerHTML = '';
+  const sorted = app.state.notes.slice().sort((a,b)=>a.startBeat-b.startBeat);
+  for (const n of sorted){
+    const li = document.createElement('li');
+    if (n.id === app.state.selectedId) li.classList.add('sel');
+    const midi = pitchToMidi(n.pitch);
+    const rec = recomendarDigitacion(midi, n.string, n.finger, n.extension);
+    const bar = Math.floor(n.startBeat/BEATS_PER_BAR)+1;
+    const beat = (n.startBeat % BEATS_PER_BAR)+1;
+    li.innerHTML = `<span>${n.pitch} <span class="chip">c${bar}.${beat}</span></span>
+                    <span class="chip ${n.manual?'manual':''}">${rec ? rec.label.replace('cuerda de ','').replace('cuerda ','') : '—'}</span>`;
+    li.onclick = () => selectNote(n.id);
+    ul.appendChild(li);
+  }
+  document.getElementById('stCount').textContent = app.state.notes.length + ' notas';
+}
+
+/* ============ CLICK EN PENTAGRAMA ============ */
+staffCanvas.addEventListener('click', (ev) => {
+  if (app.state.mode !== 'edit') return;
+  const L = STAFF_LAYOUT;
+  const rect = staffCanvas.getBoundingClientRect();
+  const x = ev.clientX - rect.left;
+  const y = ev.clientY - rect.top;
+
+  const staffW = rect.width - L.marginL - L.marginR;
+  const beatW = staffW / BEATS_PER_BAR;
+  if (x < L.marginL || x > L.marginL + staffW) return;
+
+  // Determinar compás según Y
+  const totalBars = getMeasureCount();
+  let bar = null, staffTop = null;
+  for (let b = 1; b <= totalBars; b++){
+    const top = L.topPad + (b - 1) * (L.staffHeight + L.barGap);
+    if (y >= top - L.barGap/2 && y <= top + L.staffHeight + L.barGap/2){
+      bar = b; staffTop = top; break;
+    }
+  }
+  if (bar === null) return;
+
+  const measure = app.state.measures.find(m => m.index === bar) || { clef: app.state.defaultClef };
+  const clef = measure.clef || app.state.defaultClef;
+
+  // Seleccionar nota cercana
+  const notesInMeasure = app.state.notes.filter(n =>
+    Math.floor(n.startBeat / BEATS_PER_BAR) + 1 === bar
+  );
+  for (const n of notesInMeasure){
+    const nStep = pitchToStep(n.pitch, clef);
+    if (nStep === null) continue;
+    const localBeat = n.startBeat - (bar-1)*BEATS_PER_BAR;
+    const nX = L.marginL + localBeat * beatW + beatW/2;
+    const nY = stepToY(nStep, nX, staffTop, L.lineGap);
+    if (Math.abs(nX - x) < 10 && Math.abs(nY - y) < 10){
+      selectNote(n.id);
+      return;
+    }
+  }
+
+  // Crear nota
+  const centerY = staffTop + L.lineGap*2;
+  const step = Math.round((centerY - y) / (L.lineGap/2));
+  let pitch = stepToPitch(step, clef);
+  if (ev.shiftKey){
+    const m = pitch.match(/^([a-z]+)\s*(-?\d+)$/);
+    if (m) pitch = m[1] + '#' + ' ' + m[2];
+  }
+  const midiChk = pitchToMidi(pitch);
+  if (midiChk === null || midiChk < MIDI_MIN || midiChk > MIDI_MAX) return;
+
+  const beatInBar = (x - L.marginL) / beatW;
+  const startBeat = (bar-1)*BEATS_PER_BAR + Math.floor(beatInBar * 2) / 2;
+
+  ensureMeasure(bar);
+  const newNote = {
+    id: nextId(),
+    pitch,
+    duration: 'quarter',
+    startBeat,
+    clef,
+    string: null, finger: null, extension: null,
+    position: 1, manual: false,
+    articulation: null, comment: ''
+  };
+  app.state.notes.push(newNote);
+  selectNote(newNote.id);
+  fillMeasureSelect();
+  renderNoteList();
+});
+
+/* ============ EVENTOS UI ============ */
+document.getElementById('btnPlay').onclick = () => {
+  if (app.audio.playing) pausePlayback(); else startPlayback();
+};
+document.getElementById('btnStop').onclick = stopPlayback;
+document.getElementById('tempo').onchange = (e) => {
+  app.state.tempo = clamp(parseInt(e.target.value,10)||80, 40, 200);
+  e.target.value = app.state.tempo;
+  if (app.audio.playing) app.audio.beatDur = 60 / app.state.tempo;
+};
+document.getElementById('scroll').oninput = (e) => {
+  app.state.scroll = parseFloat(e.target.value) || 1;
+};
+document.getElementById('mode').onchange = (e) => {
+  app.state.mode = e.target.value;
+  stopPlayback();
+};
+document.getElementById('btnApplyClef').onclick = () => {
+  const mIdx = parseInt(document.getElementById('measureSel').value||'1',10);
+  const clef = document.getElementById('clefSel').value;
+  ensureMeasure(mIdx).clef = clef;
+  app.state.defaultClef = clef;
+  document.getElementById('stClef').textContent =
+    'Clave: ' + (clef==='alto'?'Do (alto)':'Sol (treble)');
+};
+document.getElementById('measureSel').onchange = () => {
+  const mIdx = parseInt(document.getElementById('measureSel').value||'1',10);
+  const m = app.state.measures.find(x=>x.index===mIdx);
+  if (m) document.getElementById('clefSel').value = m.clef;
+  scrollStaffToMeasure(mIdx);
+};
+document.getElementById('btnAddMeasure').onclick = addMeasure;
+document.getElementById('btnDelMeasure').onclick = deleteLastMeasure;
+
+['fPitch','fDur','fPos','fString','fFinger','fExt','fComment'].forEach(id => {
+  document.getElementById(id).addEventListener('change', applyEditorChanges);
+});
+document.getElementById('btnDelete').onclick = () => {
+  const id = app.state.selectedId;
+  if (!id) return;
+  app.state.notes = app.state.notes.filter(n => n.id !== id);
+  selectNote(null);
+  fillMeasureSelect();
+};
+document.getElementById('btnClearManual').onclick = () => {
+  const n = app.state.notes.find(x => x.id === app.state.selectedId);
+  if (!n) return;
+  n.manual = false; n.string = null; n.finger = null; n.extension = null;
+  document.getElementById('fString').value = '';
+  document.getElementById('fFinger').value = '';
+  document.getElementById('fExt').value = '';
+  updateRecHint();
+  renderNoteList();
+};
+
+document.getElementById('btnSave').onclick = () => {
+  const data = JSON.parse(JSON.stringify(app.state));
+  delete data.selectedId; delete data.mode; delete data.scroll;
+  const blob = new Blob([JSON.stringify(data, null, 2)], {type:'application/json'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  const date = new Date().toISOString().slice(0,10).replace(/-/g,'');
+  a.href = url;
+  a.download = `partitura-${(app.state.title||'sin-titulo').replace(/\s+/g,'-')}-${date}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+};
+document.getElementById('btnLoad').onclick = () => {
+  document.getElementById('fileInput').click();
+};
+document.getElementById('fileInput').onchange = (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const data = JSON.parse(reader.result);
+      if (!data.version) throw new Error('Falta campo "version"');
+      if (!Array.isArray(data.notes)) throw new Error('Falta campo "notes" (array)');
+      for (const n of data.notes){
+        if (typeof n.pitch !== 'string' || pitchToMidi(n.pitch) === null)
+          throw new Error('Pitch inválido: ' + n.pitch);
+        if (!(n.duration in DUR_BEATS)) throw new Error('Duración inválida: ' + n.duration);
+      }
+      app.state.version = data.version || '1.0';
+      app.state.title = data.title || 'Sin título';
+      app.state.composer = data.composer || '';
+      app.state.defaultClef = data.defaultClef || 'alto';
+      app.state.tempo = clamp(parseInt(data.tempo,10)||80, 40, 200);
+      app.state.timeSignature = data.timeSignature || '4/4';
+      app.state.notes = data.notes.map(n => ({
+        id: n.id || nextId(),
+        pitch: n.pitch,
+        duration: n.duration,
+        startBeat: Number(n.startBeat)||0,
+        clef: n.clef || app.state.defaultClef,
+        string: n.string || null,
+        finger: (n.finger === 0 || n.finger) ? n.finger : null,
+        extension: n.extension || null,
+        position: n.position || 1,
+        manual: !!n.manual,
+        articulation: n.articulation || null,
+        comment: n.comment || ''
+      }));
+      app.state.measures = Array.isArray(data.measures) ? data.measures
+                          : [{index:1, clef:app.state.defaultClef}];
+      // garantizar que existan compases hasta el último con nota
+      const needed = getMeasureCount();
+      for (let i=1;i<=needed;i++) ensureMeasure(i);
+      app.state.selectedId = null;
+      document.getElementById('tempo').value = app.state.tempo;
+      document.getElementById('stTitle').textContent = app.state.title;
+      document.getElementById('stClef').textContent =
+        'Clave: ' + (app.state.defaultClef==='alto'?'Do (alto)':'Sol (treble)');
+      fillMeasureSelect();
+      selectNote(null);
+      alert('Proyecto cargado correctamente.');
+    } catch (err){
+      alert('Error al cargar: ' + err.message);
+    }
+  };
+  reader.readAsText(f);
+  e.target.value = '';
+};
+
+document.getElementById('btnNew').onclick = () => {
+  if (!confirm('¿Descartar el proyecto actual y crear uno nuevo?')) return;
+  app.state.notes = [];
+  app.state.measures = [{index:1, clef:'alto'}];
+  app.state.selectedId = null;
+  app.state.title = 'Sin título';
+  document.getElementById('stTitle').textContent = app.state.title;
+  fillMeasureSelect();
+  selectNote(null);
+  stopPlayback();
+};
+
+window.addEventListener('keydown', (e) => {
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+  if (e.code === 'Space'){ e.preventDefault();
+    if (app.audio.playing) pausePlayback(); else startPlayback(); }
+  if (e.code === 'Escape'){ stopPlayback(); }
+});
+
+function autosave(){
+  try {
+    const data = JSON.parse(JSON.stringify(app.state));
+    delete data.selectedId;
+    localStorage.setItem('viola-studio-autosave', JSON.stringify(data));
+    const d = new Date();
+    document.getElementById('stAutosave').textContent =
+      'Autoguardado: ' + d.toLocaleTimeString();
+  } catch(e){}
+}
+setInterval(autosave, 10000);
+
+function loadAutosave(){
+  try {
+    const raw = localStorage.getItem('viola-studio-autosave');
+    if (!raw) return;
+    const data = JSON.parse(raw);
+    if (!data.notes || !data.notes.length) return;
+    app.state = Object.assign(app.state, {
+      version: data.version || '1.0',
+      title: data.title || 'Sin título',
+      composer: data.composer || '',
+      defaultClef: data.defaultClef || 'alto',
+      tempo: data.tempo || 80,
+      timeSignature: data.timeSignature || '4/4',
+      notes: data.notes,
+      measures: data.measures || [{index:1, clef:'alto'}],
+      selectedId: null,
+    });
+    const needed = getMeasureCount();
+    for (let i=1;i<=needed;i++) ensureMeasure(i);
+    document.getElementById('tempo').value = app.state.tempo;
+    document.getElementById('stTitle').textContent = app.state.title;
+    document.getElementById('stClef').textContent =
+      'Clave: ' + (app.state.defaultClef==='alto'?'Do (alto)':'Sol (treble)');
+    let maxId = 0;
+    for (const n of app.state.notes){
+      const m = /^n(\d+)$/.exec(n.id||'');
+      if (m) maxId = Math.max(maxId, parseInt(m[1],10));
+    }
+    _idc = maxId + 1;
+  } catch(e){}
+}
+
+function clamp(v,a,b){ return Math.max(a, Math.min(b, v)); }
+
+function init(){
+  fillPitchSelect();
+  // proyecto inicial de 4 compases si no hay autosave
+  if (!localStorage.getItem('viola-studio-autosave')){
+    app.state.measures = [
+      {index:1, clef:'alto'}, {index:2, clef:'alto'},
+      {index:3, clef:'alto'}, {index:4, clef:'alto'}
+    ];
+  }
+  loadAutosave();
+  if (!app.state.measures || !app.state.measures.length){
+    app.state.measures = [{index:1, clef:'alto'}];
+  }
+  const needed = getMeasureCount();
+  for (let i=1;i<=needed;i++) ensureMeasure(i);
+
+  if (app.state.notes.length === 0){
+    app.state.notes = [
+      {id:nextId(), pitch:'do 3',  duration:'quarter', startBeat:0, clef:'alto',
+       string:null, finger:null, extension:null, position:1, manual:false, articulation:null, comment:''},
+      {id:nextId(), pitch:'re 3',  duration:'quarter', startBeat:1, clef:'alto',
+       string:null, finger:null, extension:null, position:1, manual:false, articulation:null, comment:''},
+      {id:nextId(), pitch:'re 3#', duration:'quarter', startBeat:2, clef:'alto',
+       string:null, finger:null, extension:null, position:1, manual:false, articulation:null, comment:''},
+      {id:nextId(), pitch:'sol 3', duration:'quarter', startBeat:3, clef:'alto',
+       string:null, finger:null, extension:null, position:1, manual:false, articulation:null, comment:''},
+    ];
+  }
+
+  fillMeasureSelect();
+  renderNoteList();
+  document.getElementById('stTitle').textContent = app.state.title;
+  document.getElementById('stClef').textContent =
+    'Clave: ' + (app.state.defaultClef==='alto'?'Do (alto)':'Sol (treble)');
+  document.getElementById('stPlaying').textContent = 'Detenido';
+  updateStatusBars();
+
+  requestAnimationFrame(renderLoop);
+}
+init();
+</script>
+</body>
+</html>
